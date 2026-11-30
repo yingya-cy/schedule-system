@@ -27,6 +27,15 @@ export function registerJudgeRoutes(app, ctx) {
     return res.status(401).json({ success: false, error: '需要评委身份，请重新登录' });
   }
 
+  const logJudgeLogin = (row, okFlag, req, name, sid) => {
+    try {
+      const ip = String((req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')).split(',')[0].trim();
+      const ua = String(req.headers['user-agent'] || '').slice(0, 250);
+      q('INSERT INTO gratitude_judge_logins (judge_id,name,student_id,ok,ip,ua) VALUES (?,?,?,?,?,?)',
+        [row ? row.id : null, name, sid, okFlag ? 1 : 0, ip, ua]).catch(() => {});
+    } catch (_) {}
+  };
+
   // ---------- 1. 评委登录：姓名 + 学号 ----------
   app.post('/api/judge/login', async (req, res) => {
     try {
@@ -37,9 +46,10 @@ export function registerJudgeRoutes(app, ctx) {
         'SELECT id, name, dept, student_id, role, slice_no FROM gratitude_judges WHERE student_id = ? AND slice_no IS NOT NULL',
         [sid]
       );
-      if (!rows.length) return fail(res, '不在评委名单里（或不属于评分部门）', 403);
+      if (!rows.length) { logJudgeLogin(null, 0, req, name, sid); return fail(res, '不在评委名单里（或不属于评分部门）', 403); }
       const j = rows.find(r => String(r.name).replace(/\s/g, '') === name.replace(/\s/g, ''));
-      if (!j) return fail(res, '姓名与学号不匹配', 403);
+      if (!j) { logJudgeLogin(null, 0, req, name, sid); return fail(res, '姓名与学号不匹配', 403); }
+      logJudgeLogin(j, 1, req, name, sid);
       const token = crypto.randomBytes(24).toString('hex');
       judgeTokens.set(token, { id: j.id, name: j.name, dept: j.dept, slice_no: j.slice_no });
       return ok(res, { token, name: j.name, dept: j.dept, role: j.role, slice_no: j.slice_no });
@@ -100,7 +110,7 @@ export function registerJudgeRoutes(app, ctx) {
       if (!inSlice) return fail(res, '这个人不在你负责的名单里', 403);
       const p = await q1('SELECT id, name, student_id, college, class_name, campus FROM gratitude_participants WHERE id = ?', [pid]);
       const days = await q('SELECT day_no, log_date FROM gratitude_days WHERE participant_id = ? ORDER BY day_no', [pid]);
-      const uploads = await q('SELECT day_no, kind, file_path, file_size, mime_type FROM gratitude_uploads WHERE participant_id = ? ORDER BY day_no, id', [pid]);
+      const uploads = await q('SELECT day_no, kind, slot, file_path, file_size, mime_type FROM gratitude_uploads WHERE participant_id = ? ORDER BY day_no, FIELD(slot,\'note\',\'tree\',\'act\'), id', [pid]);
       const mine = await q1(
         'SELECT score_real, score_theme, score_quality, score_text, score_creative, comment, updated_at FROM gratitude_scores WHERE participant_id = ? AND judge_id = ?',
         [pid, j.id]
