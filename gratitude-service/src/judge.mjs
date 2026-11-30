@@ -335,41 +335,6 @@ export function registerJudgeRoutes(app, ctx) {
       const wb = new ExcelJS.Workbook();
       wb.creator = '21天感恩成长记';
 
-      const ws = wb.addWorksheet('评分明细', { views: [{ state: 'frozen', ySplit: 1 }] });
-      ws.columns = [
-        { header: '序号', key: 'idx', width: 7 },
-        { header: '学号', key: 'student_id', width: 18 },
-        { header: '姓名', key: 'name', width: 12 },
-        { header: '校区', key: 'campus', width: 12 },
-        { header: '学院', key: 'college', width: 22 },
-        { header: '班级', key: 'class_name', width: 16 },
-        { header: '打卡天数', key: 'days_done', width: 10 },
-        { header: '评委', key: 'judge_name', width: 12 },
-        { header: '评委部门', key: 'judge_dept', width: 12 },
-        { header: '真实性(30)', key: 'score_real', width: 12 },
-        { header: '主题契合度(25)', key: 'score_theme', width: 15 },
-        { header: '素材质量(15)', key: 'score_quality', width: 13 },
-        { header: '文字完整性(15)', key: 'score_text', width: 15 },
-        { header: '创意性(15)', key: 'score_creative', width: 12 },
-        { header: '单条总分', key: 'total', width: 11 },
-        { header: '评语', key: 'comment', width: 30 },
-        { header: '评分时间', key: 'time', width: 20 },
-      ];
-      rows.forEach((r, i) => {
-        ws.addRow({
-          idx: i + 1,
-          student_id: r.student_id, name: r.name, campus: r.campus,
-          college: r.college, class_name: r.class_name, days_done: r.days_done,
-          judge_name: r.judge_name,
-          judge_dept: r.judge_dept || '',
-          score_real: r.score_real, score_theme: r.score_theme, score_quality: r.score_quality,
-          score_text: r.score_text, score_creative: r.score_creative, total: r.total,
-          comment: r.comment || '',
-          time: r.updated_at ? new Date(r.updated_at).toLocaleString('zh-CN') : '',
-        });
-      });
-      ws.getRow(1).font = { bold: true };
-      ws.autoFilter = { from: 'A1', to: 'Q1' };
 
       const list = await computeRanking(Number(req.query.min_days || 18));
       const ws2 = wb.addWorksheet('按人汇总');
@@ -389,8 +354,55 @@ export function registerJudgeRoutes(app, ctx) {
       for (const x of list) ws2.addRow(x);
       ws2.getRow(1).font = { bold: true };
 
+      // ===== 每位评委一个工作表 =====
+      const judges = await q(
+        `SELECT j.id, j.name, j.dept, j.role, j.slice_no,
+                (SELECT COUNT(*) FROM gratitude_slices sl WHERE sl.slice_no = j.slice_no) AS expect_n
+           FROM gratitude_judges j
+          ORDER BY j.dept, j.id`
+      );
+      const byJudge = new Map();
+      for (const r of rows) {
+        if (!byJudge.has(r.judge_id)) byJudge.set(r.judge_id, []);
+        byJudge.get(r.judge_id).push(r);
+      }
+      const HEAD = ['序号','学号','姓名','校区','学院','班级','打卡天数','真实性(30)','主题契合(25)','素材质量(15)','文字完整(15)','创意性(15)','单条总分','评语','评分时间'];
+      const WIDTHS = [7,18,12,12,22,16,10,12,13,12,12,11,11,30,20];
+      const usedNames = new Set(['按人汇总']);
+      for (const jd of judges) {
+        let sheetName = String(jd.name || '未知').replace(/[\\\/\?\*\[\]:]/g, '').slice(0, 26);
+        if (usedNames.has(sheetName)) sheetName = (sheetName + jd.dept).slice(0, 26);
+        let n = 2;
+        while (usedNames.has(sheetName)) sheetName = (sheetName.slice(0, 24) + n++);
+        usedNames.add(sheetName);
+
+        const mine = (byJudge.get(jd.id) || []).slice().sort(
+          (a, b) => String(a.campus).localeCompare(String(b.campus)) || String(a.student_id).localeCompare(String(b.student_id))
+        );
+        const w = wb.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 3 }] });
+        w.mergeCells(1, 1, 1, 15);
+        const t = w.getCell(1, 1);
+        t.value = `评委：${jd.name}　部门：${jd.dept}　分片：第 ${jd.slice_no ?? '-'} 片　应评 ${jd.expect_n || 0} 人　已评 ${mine.length} 人`;
+        t.font = { bold: true, size: 12 };
+        t.alignment = { vertical: 'middle' };
+        w.getRow(1).height = 22;
+        const hr = w.addRow(HEAD);
+        hr.font = { bold: true };
+        hr.alignment = { horizontal: 'center' };
+        for (let ci = 1; ci <= WIDTHS.length; ci++) w.getColumn(ci).width = WIDTHS[ci - 1];
+        mine.forEach((r, k) => {
+          w.addRow([
+            k + 1, r.student_id, r.name, r.campus, r.college, r.class_name, r.days_done,
+            r.score_real, r.score_theme, r.score_quality, r.score_text, r.score_creative,
+            r.total, r.comment || '',
+            r.updated_at ? new Date(r.updated_at).toLocaleString('zh-CN') : '',
+          ]);
+        });
+        w.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: 15 } };
+      }
+
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', 'attachment; filename="scores-detail.xlsx"');
+      res.setHeader('Content-Disposition', 'attachment; filename="scores-by-judge.xlsx"');
       await wb.xlsx.write(res);
       res.end();
     } catch (e) { fail(res, e.message, 500); }
