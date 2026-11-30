@@ -2,7 +2,9 @@
 
 多智能体协同的智慧校园服务平台。从课业管理、事务协同到心理陪伴，一条 AI 驱动的产品线。
 
-**线上地址：http://<server-ip>**（阿里云 ECS，Docker 部署）
+**线上地址**：https://yingyacy.top （AI 心理陪伴 / 课表 OCR / 比赛评分统分 / 文件中心）
+**打卡活动**：https://yingyacy.top/gratitude/ （真实活动：301 人参与、4,302 条打卡、5,306 份素材 AI 质检）
+**部署**：阿里云 ECS · Docker Compose 4 容器 · Nginx + SSL · PM2
 
 ---
 
